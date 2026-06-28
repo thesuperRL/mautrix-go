@@ -848,10 +848,6 @@ func (portal *Portal) handleMatrixEvent(ctx context.Context, sender *User, evt *
 	case event.EventMessage, event.EventSticker, event.EventUnstablePollStart, event.EventUnstablePollResponse:
 		return portal.handleMatrixMessage(ctx, login, origSender, evt)
 	case event.EventReaction:
-		if origSender != nil {
-			log.Debug().Msg("Ignoring reaction event from relayed user")
-			return EventHandlingResultIgnored.WithMSSError(ErrIgnoringReactionFromRelayedUser)
-		}
 		return portal.handleMatrixReaction(ctx, login, evt)
 	case event.EventRedaction:
 		return portal.handleMatrixRedaction(ctx, login, origSender, evt)
@@ -1580,6 +1576,15 @@ func (portal *Portal) handleMatrixReaction(ctx context.Context, sender *UserLogi
 	} else if reactionTarget == nil {
 		log.Warn().Msg("Reaction target message not found in database")
 		return EventHandlingResultFailed.WithMSSError(fmt.Errorf("reaction %w", ErrTargetMessageNotFound))
+	}
+	if hook, ok := portal.Bridge.Network.(interface {
+		ReactionMirrorHook(ctx context.Context, portal *Portal, targetMXID id.EventID)
+	}); ok {
+		if skipHook, ok := portal.Bridge.Network.(interface {
+			ShouldSkipReactionMirrorHook(ctx context.Context, portal *Portal, evt *event.Event) bool
+		}); !ok || !skipHook.ShouldSkipReactionMirrorHook(ctx, portal, evt) {
+			hook.ReactionMirrorHook(ctx, portal, reactionTarget.MXID)
+		}
 	}
 	caps := sender.Client.GetCapabilities(ctx, portal)
 	err = portal.autoAcceptMessageRequest(ctx, evt, sender, nil, caps)
@@ -2541,6 +2546,15 @@ func (portal *Portal) handleMatrixRedaction(
 	}
 	if err != nil {
 		log.Err(err).Msg("Failed to delete redacted event from database")
+	}
+	if redactionTargetReaction != nil {
+		if hook, ok := portal.Bridge.Network.(interface {
+			ReactionMirrorHook(ctx context.Context, portal *Portal, targetMXID id.EventID)
+		}); ok {
+			if targetMsg, err := portal.Bridge.DB.Message.GetPartByID(ctx, portal.Receiver, redactionTargetReaction.MessageID, redactionTargetReaction.MessagePartID); err == nil && targetMsg != nil {
+				hook.ReactionMirrorHook(ctx, portal, targetMsg.MXID)
+			}
+		}
 	}
 	return EventHandlingResultSuccess.WithMSS()
 }
