@@ -607,7 +607,16 @@ func (mx *MatrixHandler) HandleReaction(evt *event.Event) {
 	}
 
 	user := mx.bridge.Child.GetIUser(evt.Sender, true)
-	if user == nil || user.GetPermissionLevel() < bridgeconfig.PermissionLevelUser || !user.IsLoggedIn() {
+	if user == nil || !user.IsLoggedIn() {
+		if child, ok := mx.bridge.Child.(interface {
+			GetLoggedInUserForPortal(id.RoomID) User
+		}); ok {
+			user = child.GetLoggedInUserForPortal(evt.RoomID)
+		}
+		if user == nil {
+			return
+		}
+	} else if user.GetPermissionLevel() < bridgeconfig.PermissionLevelUser {
 		return
 	}
 
